@@ -131,6 +131,11 @@ private struct Header: View {
             return "Permit-only mode: only names on the permit list resolve. Blocking \(list ?? "the threat list"). The list is current."
         case .ok:
             return "Blocking \(list ?? "the threat list"). The list is current."
+        case .degraded where status.permitFeed.map { $0.list == nil || $0.consecutiveFailures > 0 } == true:
+            if status.permitFeed?.list == nil {
+                return "The permit list has not loaded yet\(status.policy.permitFailOpen == true ? ", so nothing is denied until it does" : ", so only the always-allowed names resolve until it does")."
+            }
+            return "Enforcing the current permit list. The last \(status.permitFeed?.consecutiveFailures ?? 0) permit list checks failed: \(status.permitFeed?.lastAttempt?.detail ?? "unknown error")."
         case .degraded:
             return "Blocking with the current list. The last \(status.consecutiveFailures) update checks failed: \(status.lastAttempt?.detail ?? "unknown error")."
         case .stale:

@@ -144,6 +144,15 @@
 				<array>
 					<string>yourcompany.com</string>
 				</array>
+				<!-- For a permit list that automation publishes, instead of or
+				     besides PermitList, add these keys (docs/mdm.md,
+				     "Permit list from a URL"). PermitOnly must be true, or
+				     SafeRoom ignores them.
+				       PermitListURL           string, https
+				       PermitListSHA256URL     string, https
+				       PermitListAuth          dictionary, same form as Auth
+				       PermitFailOpen          boolean, default false
+				       PermitDenyEvents        boolean, default true -->
 				<!-- Never blocked. Same forms as the list. -->
 				<key>AllowList</key>
 				<array>

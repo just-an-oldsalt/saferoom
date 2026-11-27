@@ -8,6 +8,7 @@ public final class DNSFilter: Sendable {
     let learned: LearnedBlocks
     private let monitorOnly = Atomic<Bool>(false)
     private let reportAll = Atomic<Bool>(false)
+    private let reportDenied = Atomic<Bool>(true)
 
     public init(store: BlocklistStore, learnedTTL: Duration = .seconds(300), learnedCapacity: Int = 10_000) {
         self.store = store
@@ -19,13 +20,19 @@ public final class DNSFilter: Sendable {
     ///   comes back from `decide(response:)` as `.monitor`.
     /// - reportAllQueries: the relays report every answered lookup
     ///   (`BlockEvent(allowed:)`), not only blocks.
-    public func configure(monitorOnly: Bool, reportAllQueries: Bool) {
+    /// - reportDenials: the relays report a lookup denied by `PermitOnly`
+    ///   (`PermitDenyEvents`). Monitor mode reports `wouldDeny` whatever this is.
+    public func configure(monitorOnly: Bool, reportAllQueries: Bool, reportDenials: Bool = true) {
         self.monitorOnly.store(monitorOnly, ordering: .relaxed)
         reportAll.store(reportAllQueries, ordering: .relaxed)
+        reportDenied.store(reportDenials, ordering: .relaxed)
     }
 
     public var isMonitorOnly: Bool { monitorOnly.load(ordering: .relaxed) }
     public var reportsAllQueries: Bool { reportAll.load(ordering: .relaxed) }
+    /// Whether the relays report an enforced `PermitOnly` denial. The counter
+    /// counts it either way.
+    public var reportsDenials: Bool { reportDenied.load(ordering: .relaxed) }
 
     public enum QueryDecision: Sendable, Equatable {
         /// Send the packet upstream unchanged.

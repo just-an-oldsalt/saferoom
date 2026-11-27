@@ -22,6 +22,13 @@ public enum ListUpdate {
         /// A list with no valid entries, replacing one that had entries.
         case empty
         case changeTooLarge(previous: Int, new: Int, limitPercent: Int)
+        /// A permit list with no domain entry. Installing it would deny
+        /// every name, so a feed that failed and served an empty page must
+        /// not do that.
+        case noDomains
+        /// A permit list over `PermitFeed.maxEntries`. Its names are kept as
+        /// strings, so the size is bounded.
+        case tooManyEntries(count: Int, limit: Int)
 
         public var description: String {
             switch self {
@@ -32,6 +39,8 @@ public enum ListUpdate {
             case .empty: "the new list has no valid entries"
             case .changeTooLarge(let previous, let new, let limit):
                 "entry count would change from \(previous) to \(new), more than \(limit)%"
+            case .noDomains: "the permit list has no domain entries"
+            case .tooManyEntries(let count, let limit): "the permit list has \(count) names, over the limit of \(limit)"
             }
         }
     }
@@ -46,7 +55,7 @@ public enum ListUpdate {
     ///     new feed forever.
     public static func evaluate(
         status: Int, body: Data, expectedSHA256: String?,
-        current: CompiledList?, policy: ProviderPolicy, sameSource: Bool = true
+        current: CompiledList?, policy: ProviderPolicy, sameSource: Bool = true, permitFeed: Bool = false
     ) -> Outcome {
         // Conditional headers are sent only with a list loaded and no new
         // hash, so a 304 otherwise is wrong. Treating it as success would
@@ -67,6 +76,12 @@ public enum ListUpdate {
         if let current, current.sourceSHA256 == sha { return .unchanged }
 
         let (list, invalid) = CompiledList.compile(body)
+        if permitFeed {
+            if list.stats.domainRules == 0 { return .reject(.noDomains) }
+            if list.stats.domainRules > PermitFeed.maxEntries {
+                return .reject(.tooManyEntries(count: list.stats.domainRules, limit: PermitFeed.maxEntries))
+            }
+        }
         let limit = sameSource ? policy.maxChangePercent : 0
         if let rejection = sanityCheck(new: list, current: current, maxChangePercent: limit) {
             return .reject(rejection)
@@ -192,4 +207,33 @@ public func retryDelay(afterFailures failures: Int, refresh: Duration) -> Durati
 /// `unit` is a random number in 0...1, a parameter for the tests.
 public func jittered(_ delay: Duration, by fraction: Double = 0.25, unit: Double = .random(in: 0...1)) -> Duration {
     delay * (1 + fraction * (2 * unit - 1))
+}
+
+
+/// The downloaded permit list. It uses the blocklist's line format, but its
+/// names are kept as strings (`NameSet`), not as 64-bit hashes. A collision in
+/// the threat list can only block a name. In a permit list it would permit one,
+/// and a 64-bit non-cryptographic hash is cheap enough to collide on purpose.
+public enum PermitFeed {
+    /// The most names that SafeRoom accepts. Strings cost about 100 bytes
+    /// each in memory.
+    public static let maxEntries = 200_000
+
+    public struct Names: Sendable, Equatable {
+        public let set: NameSet
+        /// Lines that parsed but SafeRoom does not use: a rule on a single
+        /// label, such as `com`, would permit a whole top-level domain.
+        public let ignoredTopLevel: Int
+    }
+
+    public static func names(from body: some Collection<UInt8>) -> Names {
+        let parsed = ListParser.parse(body)
+        var kept: [DomainRule] = []
+        kept.reserveCapacity(parsed.domains.count)
+        var ignored = 0
+        for rule in parsed.domains {
+            if rule.name.contains(".") { kept.append(rule) } else { ignored += 1 }
+        }
+        return Names(set: NameSet(kept), ignoredTopLevel: ignored)
+    }
 }

@@ -9,8 +9,24 @@ import SafeRoomCore
 /// cache, sleep. Failures retry with backoff and keep the current list.
 /// With no list at all, every query passes (fail-open), except that
 /// `PermitOnly` still denies names that are not permitted.
+///
+/// One loader serves one list. `.permit` is the downloaded permit list: it
+/// has its own URL, token, cache, and validators, and it fills only the
+/// store's permit part.
 actor ListLoader {
+    enum Kind: Sendable {
+        case threat, permit
+
+        var cacheName: String { self == .threat ? "blocklist.cache" : "permit-list.txt" }
+        var stateName: String { self == .threat ? "fetch-state.json" : "permit-fetch-state.json" }
+        var label: String { self == .threat ? "list" : "permit list" }
+    }
+
     let policy: ProviderPolicy
+    let kind: Kind
+    /// What the downloads read: the policy itself, or for the permit list a
+    /// policy that carries the permit list's URL and token.
+    private let source: ProviderPolicy
     let store: BlocklistStore
     private let fetcher: ListFetcher
     private var current: CompiledList?
@@ -35,21 +51,40 @@ actor ListLoader {
     private var lastAttempt: ExtensionStatus.Attempt?
     private var nextRefreshAt: Date?
     /// Validators and dates, kept on disk across restarts.
-    private var state = ListLoader.loadFetchState()
+    private var state: FetchState
 
-    init(policy: ProviderPolicy, store: BlocklistStore) {
+    /// Nil for `.permit` when the policy has no permit list.
+    init?(policy: ProviderPolicy, store: BlocklistStore, kind: Kind = .threat) {
         self.policy = policy
+        self.kind = kind
         self.store = store
-        self.fetcher = ListFetcher(policy: policy)
+        if kind == .permit {
+            guard let feed = policy.permitFeedPolicy else { return nil }
+            source = feed
+        } else {
+            source = policy
+        }
+        self.fetcher = ListFetcher(policy: source)
+        self.state = ListLoader.loadFetchState(kind)
     }
 
+    /// The caller sets the store's starting policy (`ProviderPolicy.blocklist`)
+    /// before it starts a loader: two loaders share the store.
     func start() {
-        // The policy's modes apply before any list loads: with PermitOnly,
-        // a Mac with no threat list must still deny unpermitted names.
-        store.replace(policy.blocklist(.empty))
-        if let cached = Self.loadCache() {
-            // The cached list is as old as its install, not as this start.
-            install(cached, invalid: [], from: "cache", at: state.listInstalledAt)
+        switch kind {
+        case .threat:
+            if let cached = Self.loadCache(kind) {
+                // The cached list is as old as its install, not as this start.
+                install(cached, invalid: [], from: "cache", at: state.listInstalledAt)
+            }
+        case .permit:
+            if let text = Self.loadText(kind) {
+                // Compiled again, not cached compiled: the names are strings.
+                let (list, invalid) = CompiledList.compile(text)
+                if installPermit(list, body: text, invalid: invalid, from: "cache", at: state.listInstalledAt) == false {
+                    Log.list.error("ignoring the cached permit list: it has no usable names")
+                }
+            }
         }
         started = true
         loop = Task { await run() }
@@ -75,10 +110,10 @@ actor ListLoader {
         failures = ok ? 0 : failures + 1
         if ok {
             state.lastSuccessAt = Date()
-            Self.saveFetchState(state)
+            Self.saveFetchState(state, kind)
         }
-        let delay = ok ? policy.refreshInterval : jittered(retryDelay(afterFailures: failures, refresh: policy.refreshInterval))
-        if !ok { Log.list.notice("retrying in \(delay.components.seconds)s (failure \(self.failures))") }
+        let delay = ok ? source.refreshInterval : jittered(retryDelay(afterFailures: failures, refresh: source.refreshInterval))
+        if !ok { Log.list.notice("\(self.kind.label, privacy: .public): retrying in \(delay.components.seconds)s (failure \(self.failures))") }
         nextRefreshAt = Date().addingTimeInterval(TimeInterval(delay.components.seconds))
         return delay
     }
@@ -110,8 +145,10 @@ actor ListLoader {
     /// True when the current list is the newest one available, even if that
     /// means nothing changed.
     private func refresh() async -> Bool {
-        guard let url = policy.listURL else { return loadFile() }
+        guard let url = source.listURL else { return loadFile() }
         if await fetch(url) { return true }
+        // A permit list has no local file to fall back to.
+        guard kind == .threat else { return false }
         // The URL failed. With nothing loaded at all, the local file is better
         // than an empty list. With a list loaded, keep it: it is newer.
         if current == nil, FileManager.default.fileExists(atPath: policy.listPath) {
@@ -127,7 +164,7 @@ actor ListLoader {
             // With a hash file, the small hash file comes first, and the list
             // is downloaded only when the hash names a list not in use.
             var expected: String?
-            if let hashURL = policy.listSHA256URL {
+            if let hashURL = source.listSHA256URL {
                 let hash = try await fetcher.fetch(hashURL, state: nil)
                 guard hash.status == 200 else {
                     Log.list.error("SHA-256 download failed: HTTP status \(hash.status)")
@@ -137,9 +174,9 @@ actor ListLoader {
                 let text = String(decoding: hash.body, as: UTF8.self)
                 switch ListUpdate.checkHash(text, current: current) {
                 case .upToDate:
-                    return apply(.unchanged, source: url.absoluteString)
+                    return apply(.unchanged, source: url.absoluteString, body: nil)
                 case .badHashFile:
-                    return apply(.reject(.badHashFile), source: hashURL.absoluteString)
+                    return apply(.reject(.badHashFile), source: hashURL.absoluteString, body: nil)
                 case .download:
                     expected = text
                 }
@@ -156,13 +193,13 @@ actor ListLoader {
             let accepted = apply(
                 ListUpdate.evaluate(
                     status: response.status, body: response.body, expectedSHA256: expected,
-                    current: current, policy: policy, sameSource: sameSource),
-                source: url.absoluteString)
+                    current: current, policy: source, sameSource: sameSource, permitFeed: kind == .permit),
+                source: url.absoluteString, body: response.body)
             if accepted, response.status == 200, !stopped, cacheWritten, let current {
                 state.etag = response.etag
                 state.lastModified = response.lastModified
                 state.markServed(current)
-                Self.saveFetchState(state)
+                Self.saveFetchState(state, kind)
             }
             return accepted
         } catch {
@@ -191,7 +228,7 @@ actor ListLoader {
             let body = try Data(contentsOf: URL(fileURLWithPath: path))
             return apply(
                 ListUpdate.evaluate(status: 200, body: body, expectedSHA256: nil, current: current, policy: policy),
-                source: path)
+                source: path, body: body)
         } catch {
             Log.list.error("cannot read \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             record(path, .failed, error.localizedDescription)
@@ -200,7 +237,7 @@ actor ListLoader {
     }
 
     /// True unless the update was rejected.
-    private func apply(_ outcome: ListUpdate.Outcome, source rawSource: String) -> Bool {
+    private func apply(_ outcome: ListUpdate.Outcome, source rawSource: String, body: Data?) -> Bool {
         // A refresh can finish after stop(), for example a manual one. Its
         // policy is no longer in force, so it must not install or cache.
         guard !stopped else { return false }
@@ -211,19 +248,29 @@ actor ListLoader {
             record(source, .unchanged)
             return true
         case .accept(let list, let invalid):
-            install(list, invalid: invalid, from: source)
+            switch kind {
+            case .threat:
+                install(list, invalid: invalid, from: source)
+                cacheWritten = Self.writeCache(list)
+            case .permit:
+                guard let body, installPermit(list, body: body, invalid: invalid, from: source, at: nil) else {
+                    record(source, .rejected, ListUpdate.Rejection.noDomains.description)
+                    Log.list.error("rejected \(source, privacy: .public): \(ListUpdate.Rejection.noDomains.description, privacy: .public); keeping the current permit list")
+                    return false
+                }
+                cacheWritten = Self.writeText(body, kind)
+            }
             // If the cache write fails, the next start loads an older list.
             // Forget which list the validators belong to, so that a 304 then
             // cannot make that older list current.
-            cacheWritten = Self.writeCache(list)
             if !cacheWritten { state.listSHA256 = nil }
             state.listInstalledAt = Date()
-            Self.saveFetchState(state)
+            Self.saveFetchState(state, kind)
             record(source, .accepted)
             return true
         case .reject(let reason):
             record(source, .rejected, reason.description)
-            Log.list.error("rejected \(source, privacy: .public): \(reason.description, privacy: .public); keeping the current list")
+            Log.list.error("rejected \(source, privacy: .public): \(reason.description, privacy: .public); keeping the current \(self.kind.label, privacy: .public)")
             return false
         }
     }
@@ -235,7 +282,7 @@ actor ListLoader {
     private func install(_ list: CompiledList, invalid: [InvalidLine], from source: String, at installedAt: Date? = nil) {
         current = list
         listSummary = .init(list, source: source, loadedAt: installedAt ?? Date())
-        store.replace(policy.blocklist(list))
+        store.update { $0.replacing(list: list) }
         let s = list.stats
         Log.list.notice(
             "loaded from \(source, privacy: .public): \(s.domainRules) domains, \(s.v4Ranges) v4 ranges, \(s.v6Ranges) v6 ranges, \(s.invalidCount) invalid lines, \(list.byteSize / 1024) KiB")
@@ -244,14 +291,42 @@ actor ListLoader {
         }
     }
 
+    /// Installs a downloaded permit list. False, with nothing installed, when
+    /// the text holds no usable name.
+    private func installPermit(
+        _ list: CompiledList, body: Data, invalid: [InvalidLine], from source: String, at installedAt: Date?
+    ) -> Bool {
+        let names = PermitFeed.names(from: body)
+        guard names.set.count > 0 else { return false }
+        current = list
+        listSummary = .init(list, source: source, loadedAt: installedAt ?? Date())
+        store.update { $0.replacing(permitFeed: names.set) }
+        Log.list.notice(
+            "permit list loaded from \(source, privacy: .public): \(names.set.count) names, \(names.ignoredTopLevel) single-label rules ignored, \(list.stats.invalidCount) invalid lines")
+        for sample in invalid.prefix(10) {
+            Log.list.error("permit list line \(sample.line): \(sample.reason, privacy: .public): \(Log.clean(sample.text), privacy: .public)")
+        }
+        return true
+    }
+
     // MARK: - Files in the app group container
 
     private static var container: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: SafeRoom.appGroup)
     }
 
-    private static func loadCache() -> CompiledList? {
-        guard let url = container?.appendingPathComponent("blocklist.cache"),
+    private static func loadText(_ kind: Kind) -> Data? {
+        guard let url = container?.appendingPathComponent(kind.cacheName) else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    @discardableResult
+    private static func writeText(_ body: Data, _ kind: Kind) -> Bool {
+        write(body, to: kind.cacheName)
+    }
+
+    private static func loadCache(_ kind: Kind) -> CompiledList? {
+        guard let url = container?.appendingPathComponent(kind.cacheName),
               let data = try? Data(contentsOf: url)
         else { return nil }
         do {
@@ -267,16 +342,16 @@ actor ListLoader {
         write(list.serialized(), to: "blocklist.cache")
     }
 
-    static func loadFetchState() -> FetchState {
-        guard let url = container?.appendingPathComponent("fetch-state.json"),
+    static func loadFetchState(_ kind: Kind) -> FetchState {
+        guard let url = container?.appendingPathComponent(kind.stateName),
               let data = try? Data(contentsOf: url),
               let state = try? JSONDecoder().decode(FetchState.self, from: data)
         else { return FetchState() }
         return state
     }
 
-    static func saveFetchState(_ state: FetchState) {
-        if let data = try? JSONEncoder().encode(state) { write(data, to: "fetch-state.json") }
+    static func saveFetchState(_ state: FetchState, _ kind: Kind) {
+        if let data = try? JSONEncoder().encode(state) { write(data, to: kind.stateName) }
     }
 
     @discardableResult
