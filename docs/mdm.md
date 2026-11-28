@@ -63,7 +63,7 @@ To change the policy, edit the profile in Jamf. When macOS installs the updated 
 | `EventIntervalSeconds` | integer | 10 | Time between event posts. The range is 1 to 3600. |
 | `EventAllQueries` | boolean | false | Sends every answered lookup to `EventURL`, not only blocks. Needs `EventURL`. See [All lookups](#all-lookups). |
 | `MonitorOnly` | boolean | false | Blocks nothing, and reports each lookup that SafeRoom would have blocked. See [Monitor mode](#monitor-mode). |
-| `PermitOnly` | boolean | false | Answers NXDOMAIN for every name that is not on `PermitList`, `AllowList`, or the never-block set. Needs a `PermitList` with at least one usable entry, a `PermitListURL`, or a `PermitListPath`. See [Permit-only mode](#permit-only-mode). |
+| `PermitOnly` | boolean | false | Answers NXDOMAIN for every name that is not on a permit list, `AllowList`, or the never-block set. Needs a `PermitList` with at least one usable entry, a `PermitListURL`, or a `PermitListPath`. See [Permit-only mode](#permit-only-mode). |
 | `PermitList` | array of strings | empty | With `PermitOnly`, the names that may resolve. The forms are the same as in the blocklist. The threat list still applies to these names. |
 | `PermitListURL` | string | none | HTTPS URL of a permit list, in the blocklist's line format. Its names add to `PermitList`. Needs `PermitOnly`. With this key, `PermitOnly` needs no inline `PermitList`. See [Permit list from a URL](#permit-list-from-a-url). |
 | `PermitListPath` | string | none | Local permit list, in the same format. The path must be inside `/Library/Application Support/SafeRoom/`, and the file rules for `ListPath` apply. Needs `PermitOnly`. If `PermitListURL` is not set, SafeRoom reads this file. If the URL fails and no permit list is loaded yet, SafeRoom also reads it. |
@@ -75,7 +75,7 @@ To change the policy, edit the profile in Jamf. When macOS installs the updated 
 
 `ListURL`, `ListSHA256URL`, and `EventURL` must use HTTPS. Plain HTTP works only for `localhost` and `127.0.0.1`, for tests.
 
-SafeRoom never blocks the host of `ListURL`, so a feed that lists its own server cannot stop the fix from arriving. SafeRoom also never blocks the host of `EventURL`, so a feed cannot stop the events. This applies to that exact name only. If the list is on a shared host, the names under it stay blockable.
+SafeRoom never blocks the host of `ListURL`, so a feed that lists its own server cannot stop the fix from arriving. SafeRoom also never blocks the host of `EventURL`, so a feed cannot stop the events. With `PermitOnly`, the same applies to the hosts of `PermitListURL` and `PermitListSHA256URL`. This applies to that exact name only. If the list is on a shared host, the names under it stay blockable.
 
 ## Auth
 
@@ -153,14 +153,14 @@ With `MonitorOnly` set to `true`, SafeRoom blocks nothing. It checks each answer
 
 With `PermitOnly` set to `true`, SafeRoom answers NXDOMAIN for every name that is not permitted. The threat list stays in force. SafeRoom checks each query name in this order:
 
-1. If the name is on `AllowList`, the never-block set, or is the host of `ListURL`, `ListSHA256URL`, or `EventURL`, SafeRoom lets it through. The threat list does not apply to it.
+1. If the name is on `AllowList`, the never-block set, or is the host of `ListURL`, `ListSHA256URL`, `EventURL`, `PermitListURL`, or `PermitListSHA256URL`, SafeRoom lets it through. The threat list does not apply to it.
 2. If the name is on the threat list, SafeRoom blocks it, and sends a `blocked` event at once. This also applies to a name on `PermitList`.
-3. If the name is on `PermitList`, SafeRoom lets it through.
+3. If the name is on `PermitList`, or on the permit list from a file or URL, SafeRoom lets it through.
 4. If not, SafeRoom answers NXDOMAIN, sends a `denied` event, and writes a `denied query` line in the `block` log category.
 
-Only the query name must be on `PermitList`. SafeRoom checks the CNAME targets and addresses in the answer against the threat list, but not against `PermitList`. Most sites answer through a CDN name, for example `www.example.com` as an alias of `example.com.cdn.example.net`, and a check of the alias would break them.
+Only the query name must be permitted. SafeRoom checks the CNAME targets and addresses in the answer against the threat list, but not against the permit lists. Most sites answer through a CDN name, for example `www.example.com` as an alias of `example.com.cdn.example.net`, and a check of the alias would break them.
 
-Use `AllowList` for a name that the threat list matches by mistake. Use `PermitList` for every other name that the Macs need. If `PermitOnly` is `true` with no usable `PermitList` entry, no `PermitListURL`, and no `PermitListPath`, SafeRoom ignores `PermitOnly` and logs the reason, because a profile mistake must not cut every Mac off.
+Use `AllowList` for a name that the threat list matches by mistake. Use a permit list for every other name that the Macs need: `PermitList`, `PermitListPath`, or `PermitListURL`. If `PermitOnly` is `true` with no usable `PermitList` entry, no `PermitListURL`, and no `PermitListPath`, SafeRoom ignores `PermitOnly` and logs the reason, because a profile mistake must not cut every Mac off.
 
 Permit-only mode works with no threat list loaded. In that case, `SafeRoom --jamf` reports `NO LIST`, and the window says that only names on the permit list resolve.
 
@@ -171,7 +171,7 @@ Names that a permit list often misses:
 - Certificate revocation servers of other certificate authorities, for example `ocsp.digicert.com`. macOS continues if they fail, but each check waits for the timeout.
 - Printers, conferencing services, and the identity provider if it is not Okta.
 
-To build the list, start in monitor mode. With `MonitorOnly` and `PermitOnly` both `true`, SafeRoom blocks nothing. It sends a `wouldDeny` event for each name that is not permitted, and a `wouldBlock` event for each threat-list match. Collect the `wouldDeny` names for a week, add the ones you need to `PermitList`, then set `MonitorOnly` to `false`.
+To build the list, start in monitor mode. With `MonitorOnly` and `PermitOnly` both `true`, SafeRoom blocks nothing. It sends a `wouldDeny` event for each name that is not permitted, and a `wouldBlock` event for each threat-list match. Collect the `wouldDeny` names for a week, add the ones you need to a permit list, then set `MonitorOnly` to `false`.
 
 ### Permit list from a local file
 

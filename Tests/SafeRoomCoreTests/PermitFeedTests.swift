@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import SafeRoomCore
 
-private let body = Array("# contractor permit list\nwork.com\n=exact.org\n*.cdn.example\n*.com\n198.51.100.0/24\n".utf8)
+private let body = Array("# test permit list\nwork.com\n=exact.org\n*.cdn.example\n*.com\n198.51.100.0/24\n".utf8)
 
 private func policy(_ extra: [String: Any] = [:]) -> ProviderPolicy {
     var config: [String: Any] = [
