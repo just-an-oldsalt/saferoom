@@ -10,9 +10,9 @@ import SafeRoomCore
 /// With no list at all, every query passes (fail-open), except that
 /// `PermitOnly` still denies names that are not permitted.
 ///
-/// One loader serves one list. `.permit` is the downloaded permit list: it
-/// has its own URL, token, cache, and validators, and it fills only the
-/// store's permit part.
+/// One loader serves one list. `.permit` is the permit list from a URL or a
+/// file: it has its own URL, token, cache, and validators, and it fills only
+/// the store's permit part.
 actor ListLoader {
     enum Kind: Sendable {
         case threat, permit
@@ -147,12 +147,10 @@ actor ListLoader {
     private func refresh() async -> Bool {
         guard let url = source.listURL else { return loadFile() }
         if await fetch(url) { return true }
-        // A permit list has no local file to fall back to.
-        guard kind == .threat else { return false }
         // The URL failed. With nothing loaded at all, the local file is better
         // than an empty list. With a list loaded, keep it: it is newer.
-        if current == nil, FileManager.default.fileExists(atPath: policy.listPath) {
-            Log.list.notice("falling back to \(self.policy.listPath, privacy: .public)")
+        if current == nil, FileManager.default.fileExists(atPath: source.listPath) {
+            Log.list.notice("falling back to \(self.source.listPath, privacy: .public)")
             _ = loadFile()
         }
         return false
@@ -213,7 +211,7 @@ actor ListLoader {
     }
 
     private func loadFile() -> Bool {
-        let path = policy.listPath
+        let path = source.listPath
         do {
             // Only root may be able to change the list: a file that a user
             // could write would let that user decide what is blocked.
@@ -227,7 +225,9 @@ actor ListLoader {
             }
             let body = try Data(contentsOf: URL(fileURLWithPath: path))
             return apply(
-                ListUpdate.evaluate(status: 200, body: body, expectedSHA256: nil, current: current, policy: policy),
+                ListUpdate.evaluate(
+                    status: 200, body: body, expectedSHA256: nil, current: current, policy: source,
+                    permitFeed: kind == .permit),
                 source: path, body: body)
         } catch {
             Log.list.error("cannot read \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")

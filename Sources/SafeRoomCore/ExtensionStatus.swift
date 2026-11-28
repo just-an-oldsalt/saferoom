@@ -18,7 +18,7 @@ public struct ExtensionStatus: Codable, Sendable, Equatable {
     /// Nil when the policy has no event URL. Event failures do not change
     /// `health()`, which is about the list.
     public var events: EventSummary?
-    /// The downloaded permit list. Nil when the policy has no `PermitListURL`.
+    /// The permit list from a URL or a file. Nil when the policy has neither.
     public var permitFeed: FeedStatus?
 
     public init(
@@ -67,10 +67,15 @@ public struct ExtensionStatus: Codable, Sendable, Equatable {
         public var permitListCount: Int?
         /// The permit list URL, redacted like `listURL`. Nil when not set.
         public var permitListURL: String?
+        /// The permit list file. Nil when not set.
+        public var permitListPath: String?
         /// True with `PermitFailOpen`. Nil otherwise.
         public var permitFailOpen: Bool?
         /// False with `PermitDenyEvents` off. Nil otherwise.
         public var permitDenyEvents: Bool?
+
+        /// True when a permit list comes from a URL or a file.
+        public var hasPermitFeed: Bool { permitListURL != nil || permitListPath != nil }
     }
 
     /// The state of one downloaded list besides the threat list.
@@ -158,7 +163,8 @@ extension ExtensionStatus.PolicySummary {
             eventAllQueries: policy.eventURL != nil && policy.eventAllQueries ? true : nil,
             permitListCount: policy.permitOnly ? policy.permitList.count : nil,
             permitListURL: policy.permitListURL.map(Self.redacted),
-            permitFailOpen: policy.permitOnly && policy.permitFailOpen && policy.permitListURL != nil ? true : nil,
+            permitListPath: policy.permitListPath,
+            permitFailOpen: policy.permitFailOpen && policy.permitFeedPolicy != nil ? true : nil,
             permitDenyEvents: policy.permitOnly && !policy.permitDenyEvents ? false : nil)
     }
 
@@ -216,7 +222,7 @@ extension ExtensionStatus {
 
     public func health(now: Date = Date()) -> Health {
         let threat = threatHealth(now: now)
-        guard policy.permitListURL != nil else { return threat }
+        guard policy.hasPermitFeed else { return threat }
         // The worse of the two lists decides, so a Mac whose permit list
         // never arrived does not report OK.
         let permit = permitHealth(now: now)
@@ -249,7 +255,7 @@ extension ExtensionStatus {
         var parts: [String] = []
         if let list { parts.append("\(list.domainRules) domains, \(list.v4Ranges + list.v6Ranges) ranges") }
         if let permit = policy.permitListCount {
-            if policy.permitListURL != nil {
+            if policy.hasPermitFeed {
                 if let feed = permitFeed?.list {
                     parts.append("permit only (\(permit + feed.domainRules) names)")
                 } else {

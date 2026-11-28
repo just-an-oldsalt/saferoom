@@ -144,10 +144,12 @@
 				<array>
 					<string>yourcompany.com</string>
 				</array>
-				<!-- For a permit list that automation publishes, instead of or
+				<!-- For a permit list in a file or on a server, instead of or
 				     besides PermitList, add these keys (docs/mdm.md,
 				     "Permit list from a URL"). PermitOnly must be true, or
 				     SafeRoom ignores them.
+				       PermitListPath          string, a file in
+				                               /Library/Application Support/SafeRoom/
 				       PermitListURL           string, https
 				       PermitListSHA256URL     string, https
 				       PermitListAuth          dictionary, same form as Auth

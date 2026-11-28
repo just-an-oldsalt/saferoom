@@ -13,7 +13,7 @@
 #   OK            a list is loaded and the last check succeeded
 #   MONITOR       as OK, but MonitorOnly is on: nothing is blocked
 #   DEGRADED      recent checks failed; the list in use is not stale yet.
-#                 Also: PermitListURL is set and no permit list has loaded.
+#                 Also: a permit list URL or file is set and none has loaded.
 #   STALE         no successful check for 3 refresh intervals (the threat
 #                 list or the permit list)
 #   NO LIST       no list is loaded; every query passes (fail-open)

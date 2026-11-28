@@ -79,6 +79,43 @@ private func feed(_ text: [UInt8] = body) -> NameSet { PermitFeed.names(from: te
     #expect(b.verdict(for: "www.example.com") == .blocked(rule: "example.com"))
 }
 
+// MARK: - Local file
+
+private let permitPath = ProviderPolicy.listFolder + "permit.txt"
+
+@Test func localPermitListNeedsNoURLOrInlineList() {
+    let p = ProviderPolicy(["PermitOnly": true, "PermitListPath": permitPath])
+    #expect(p.permitOnly && p.ignored.isEmpty)
+    #expect(p.permitFeedPolicy?.listURL == nil)
+    #expect(p.permitFeedPolicy?.listPath == permitPath)
+    // Closed until the file loads, like a URL.
+    #expect(p.blocklist(.empty).verdict(for: "www.work.com") == .notPermitted)
+    let summary = ExtensionStatus.PolicySummary(p)
+    #expect(summary.hasPermitFeed && summary.permitListPath == permitPath)
+}
+
+@Test(arguments: ["/tmp/permit.txt", "/Library/Application Support/SafeRoom/../permit.txt", "permit.txt"])
+func permitListPathOutsideFolderIgnored(_ path: String) {
+    let p = ProviderPolicy(["PermitOnly": true, "PermitListPath": path, "PermitList": ["work.com"]])
+    #expect(p.permitListPath == nil)
+    #expect(p.permitFeedPolicy == nil)
+    #expect(p.ignored.contains { $0.hasPrefix("PermitListPath") })
+}
+
+@Test func permitListPathNeedsPermitOnly() {
+    let p = ProviderPolicy(["PermitListPath": permitPath])
+    #expect(p.permitListPath == nil)
+    #expect(p.ignored.contains { $0.hasPrefix("PermitListPath") })
+}
+
+@Test func urlAloneReadsNoFile() {
+    // Never the threat list's default file.
+    #expect(policy().permitFeedPolicy?.listPath == "")
+    let both = policy(["PermitListPath": permitPath])
+    #expect(both.permitFeedPolicy?.listPath == permitPath)
+    #expect(both.permitFeedPolicy?.listURL != nil)
+}
+
 // MARK: - Names
 
 @Test func feedNamesFollowTheListFormat() {

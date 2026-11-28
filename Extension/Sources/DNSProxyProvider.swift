@@ -37,7 +37,7 @@ final class DNSProxyProvider: NEDNSProxyProvider, NEAppProxyUDPFlowHandling, @un
         // a changed configuration takes effect when the proxy restarts.
         let policy = ProviderPolicy(options?["VendorData"] as? [String: Any] ?? [:])
         Log.provider.notice(
-            "policy: listURL=\(policy.listURL.map(ExtensionStatus.PolicySummary.redacted) ?? "none", privacy: .public) listPath=\(policy.listPath, privacy: .public) sha256URL=\(policy.listSHA256URL != nil) auth=\(policy.auth.description, privacy: .public) refresh=\(policy.refreshInterval.components.seconds)s maxChange=\(policy.maxChangePercent)% allow=\(policy.allowList.count) neverBlockHosts=\(policy.neverBlockHosts.count) eventURL=\(policy.eventURL.map(ExtensionStatus.PolicySummary.redacted) ?? "none", privacy: .public) eventAuth=\(policy.eventAuth.description, privacy: .public) eventServerPins=\(policy.eventServerPins.map { String($0.count) } ?? "none", privacy: .public) eventAllQueries=\(policy.eventAllQueries) monitorOnly=\(policy.monitorOnly) permitOnly=\(policy.permitOnly) permitList=\(policy.permitList.count) permitListURL=\(policy.permitListURL.map(ExtensionStatus.PolicySummary.redacted) ?? "none", privacy: .public) permitAuth=\(policy.permitAuth.description, privacy: .public) permitFailOpen=\(policy.permitFailOpen) permitDenyEvents=\(policy.permitDenyEvents)")
+            "policy: listURL=\(policy.listURL.map(ExtensionStatus.PolicySummary.redacted) ?? "none", privacy: .public) listPath=\(policy.listPath, privacy: .public) sha256URL=\(policy.listSHA256URL != nil) auth=\(policy.auth.description, privacy: .public) refresh=\(policy.refreshInterval.components.seconds)s maxChange=\(policy.maxChangePercent)% allow=\(policy.allowList.count) neverBlockHosts=\(policy.neverBlockHosts.count) eventURL=\(policy.eventURL.map(ExtensionStatus.PolicySummary.redacted) ?? "none", privacy: .public) eventAuth=\(policy.eventAuth.description, privacy: .public) eventServerPins=\(policy.eventServerPins.map { String($0.count) } ?? "none", privacy: .public) eventAllQueries=\(policy.eventAllQueries) monitorOnly=\(policy.monitorOnly) permitOnly=\(policy.permitOnly) permitList=\(policy.permitList.count) permitListURL=\(policy.permitListURL.map(ExtensionStatus.PolicySummary.redacted) ?? "none", privacy: .public) permitListPath=\(policy.permitListPath ?? "none", privacy: .public) permitAuth=\(policy.permitAuth.description, privacy: .public) permitFailOpen=\(policy.permitFailOpen) permitDenyEvents=\(policy.permitDenyEvents)")
         for problem in policy.ignored {
             Log.provider.error("policy value ignored: \(Log.clean(problem), privacy: .public)")
         }
@@ -61,8 +61,8 @@ final class DNSProxyProvider: NEDNSProxyProvider, NEAppProxyUDPFlowHandling, @un
             reportDenials: policy.permitDenyEvents)
         if policy.monitorOnly { Log.provider.notice("MonitorOnly: nothing is blocked") }
         if policy.permitOnly {
-            Log.provider.notice("PermitOnly: only \(policy.permitList.count) PermitList entries, the permit list download, AllowList, and the never-block set resolve")
-            if policy.permitListURL != nil {
+            Log.provider.notice("PermitOnly: only \(policy.permitList.count) PermitList entries, the permit list, AllowList, and the never-block set resolve")
+            if policy.permitFeedPolicy != nil {
                 if policy.permitFailOpen {
                     Log.provider.notice("PermitFailOpen: nothing is denied until the permit list loads")
                 } else {

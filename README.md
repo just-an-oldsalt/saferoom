@@ -4,6 +4,8 @@
 
 SafeRoom is a macOS system extension that blocks DNS lookups for domains on a threat intelligence list. It answers NXDOMAIN (the DNS "this name does not exist" reply) for each listed domain. All other queries go to the resolver that the Mac already uses.
 
+SafeRoom can also work the other way, for a group that needs tight limits. In permit-only mode, only the names on a permit list resolve, and the threat list still applies to them. The permit list can be in the MDM policy, in a file on the Mac, or on a server. [docs/mdm.md](docs/mdm.md#permit-only-mode) describes the mode and a way to build the list from monitor reports.
+
 SafeRoom works well with lists of up to about 3 million domains. A test with 10 million domains also worked, but each update then needs 44 seconds and over 1 GB of memory while it compiles. The whole list stays in memory as a compact hash table. [docs/performance.md](docs/performance.md) has the measurements.
 
 An MDM (Jamf or any other) can deploy and configure SafeRoom. The policy sets where the list comes from: an HTTPS URL or a local file. On a Mac with no MDM, you can set up SafeRoom in the app.

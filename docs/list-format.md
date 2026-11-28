@@ -1,6 +1,6 @@
 # Blocklist format
 
-A SafeRoom blocklist is a plain text file in UTF-8. Each line holds one entry. The allowlist in the MDM policy uses the same domain forms. The permit list from `PermitListURL` uses this format too, with the differences in [Permit list from a URL](mdm.md#permit-list-from-a-url).
+A SafeRoom blocklist is a plain text file in UTF-8. Each line holds one entry. The allowlist in the MDM policy uses the same domain forms. The permit list from `PermitListPath` or `PermitListURL` uses this format too, with the differences in [Permit list from a URL](mdm.md#permit-list-from-a-url).
 
 ## Domain entries
 

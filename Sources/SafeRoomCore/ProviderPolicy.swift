@@ -63,12 +63,17 @@ public struct ProviderPolicy: Sendable, Equatable {
     /// format. Its names add to `permitList`. Nil when the key is absent, and
     /// also when `PermitOnly` is off, because nothing would use the list.
     public var permitListURL: URL?
+    /// `PermitListPath`: a local permit list, inside `listFolder`. The only
+    /// source when `permitListURL` is nil; otherwise the fallback while no
+    /// permit list has loaded. No default: a file nobody asked for must not
+    /// permit names. Nil also when `PermitOnly` is off.
+    public var permitListPath: String?
     /// `PermitListSHA256URL`: the hash of the permit list, as for `ListSHA256URL`.
     public var permitListSHA256URL: URL?
     /// `PermitListAuth`: how to authenticate to `permitListURL`. Separate from
     /// `auth`, so the two feeds can use different tokens.
     public var permitAuth: Auth = .none
-    /// `PermitFailOpen`: while `permitListURL` is set and no permit list has
+    /// `PermitFailOpen`: while a permit list file or URL is set and none has
     /// loaded, nothing is denied. Off by default: a Mac with no list yet
     /// resolves only the never-block set, the allow list, and the list hosts.
     public var permitFailOpen = false
@@ -99,13 +104,7 @@ public struct ProviderPolicy: Sendable, Equatable {
     public init() {}
 
     public init(_ config: [String: Any]) {
-        if let path = config["ListPath"] as? String {
-            if path.hasPrefix(Self.listFolder), !path.split(separator: "/").contains("..") {
-                listPath = path
-            } else {
-                ignored.append("ListPath \"\(path)\": must be inside \(Self.listFolder)")
-            }
-        }
+        if let path = path("ListPath", config) { listPath = path }
         listURL = url("ListURL", config)
         listSHA256URL = url("ListSHA256URL", config)
         eventURL = url("EventURL", config)
@@ -131,6 +130,7 @@ public struct ProviderPolicy: Sendable, Equatable {
         permitOnly = bool("PermitOnly", config)
         permitListURL = url("PermitListURL", config)
         permitListSHA256URL = url("PermitListSHA256URL", config)
+        permitListPath = path("PermitListPath", config)
         permitAuth = Self.auth(config["PermitListAuth"])
         permitFailOpen = bool("PermitFailOpen", config)
         if let value = config["PermitDenyEvents"] {
@@ -140,16 +140,21 @@ public struct ProviderPolicy: Sendable, Equatable {
                 ignored.append("PermitDenyEvents: must be a boolean")
             }
         }
-        if permitOnly, permitList.isEmpty, permitListURL == nil {
+        if permitOnly, permitList.isEmpty, permitListURL == nil, permitListPath == nil {
             // Every name outside the never-block set would fail. That is
             // far more likely a profile mistake than an intent.
-            ignored.append("PermitOnly: needs a PermitList with at least one usable entry, or a PermitListURL")
+            ignored.append(
+                "PermitOnly: needs a PermitList with at least one usable entry, a PermitListURL, or a PermitListPath")
             permitOnly = false
         }
         if !permitOnly, permitListURL != nil {
             permitListURL = nil
             permitListSHA256URL = nil
             ignored.append("PermitListURL: needs PermitOnly set to true")
+        }
+        if !permitOnly, permitListPath != nil {
+            permitListPath = nil
+            ignored.append("PermitListPath: needs PermitOnly set to true")
         }
         if permitListURL == nil, permitListSHA256URL != nil {
             permitListSHA256URL = nil
@@ -180,15 +185,18 @@ public struct ProviderPolicy: Sendable, Equatable {
         Blocklist(
             list: list, allow: allowList + listHostRules, neverBlock: effectiveNeverBlock,
             allowTopLevelBlocks: allowTopLevelBlocks, permit: permitOnly ? permitList : nil,
-            permitFeedExpected: permitOnly && permitListURL != nil, permitFailOpen: permitFailOpen)
+            permitFeedExpected: permitFeedPolicy != nil, permitFailOpen: permitFailOpen)
     }
 
     /// The settings that the permit list download needs, in the shape that
     /// the list loader and fetcher read. Nil when no permit list is set.
     public var permitFeedPolicy: ProviderPolicy? {
-        guard permitOnly, let url = permitListURL else { return nil }
+        guard permitOnly, permitListURL != nil || permitListPath != nil else { return nil }
         var feed = ProviderPolicy()
-        feed.listURL = url
+        feed.listURL = permitListURL
+        // Empty, never the threat list's default: with no PermitListPath
+        // there is no file to read.
+        feed.listPath = permitListPath ?? ""
         feed.listSHA256URL = permitListSHA256URL
         feed.auth = permitAuth
         feed.refreshInterval = refreshInterval
@@ -256,6 +264,19 @@ public struct ProviderPolicy: Sendable, Equatable {
         if let flag = value as? Bool { return flag }
         ignored.append("\(key): must be a boolean")
         return false
+    }
+
+    private mutating func path(_ key: String, _ config: [String: Any]) -> String? {
+        guard let value = config[key] else { return nil }
+        guard let path = value as? String else {
+            ignored.append("\(key): must be a string")
+            return nil
+        }
+        guard path.hasPrefix(Self.listFolder), !path.split(separator: "/").contains("..") else {
+            ignored.append("\(key) \"\(path)\": must be inside \(Self.listFolder)")
+            return nil
+        }
+        return path
     }
 
     /// Pins are public values, so the bad ones are logged in full.
