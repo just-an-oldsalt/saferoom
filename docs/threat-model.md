@@ -35,6 +35,8 @@ SafeRoom fails open. If it has no list, or if it cannot read a packet, it lets t
 
 `PermitOnly` is the exception. It is in the profile, so it applies from the start of the proxy, with or without a threat list, and SafeRoom denies every name that is not permitted. A packet that SafeRoom cannot read still goes through.
 
+With `PermitListURL` or `PermitListPath`, the permit list arrives later than the profile. Until the first one loads, SafeRoom denies every name that is not always allowed, which includes the permit list's own host, so the Mac can recover by itself. `PermitFailOpen` reverses this for a group where a short gap in the restriction is better than a Mac that is cut off. After the first load, a failed download keeps the last good list and never opens the restriction.
+
 | Event | Result | Detection |
 |---|---|---|
 | No list was ever loaded | Every lookup passes. | Jamf extension attribute: `NO LIST`. |

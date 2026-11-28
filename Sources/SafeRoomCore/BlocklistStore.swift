@@ -15,4 +15,11 @@ public final class BlocklistStore: Sendable {
     public func replace(_ blocklist: Blocklist) {
         state.withLock { $0 = blocklist }
     }
+
+    /// Changes one part of the live list. The threat list and the permit
+    /// list load on their own timers, so each must change only its part,
+    /// under the lock, or one would undo the other.
+    public func update(_ change: (Blocklist) -> Blocklist) {
+        state.withLock { $0 = change($0) }
+    }
 }

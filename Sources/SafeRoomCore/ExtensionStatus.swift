@@ -18,12 +18,16 @@ public struct ExtensionStatus: Codable, Sendable, Equatable {
     /// Nil when the policy has no event URL. Event failures do not change
     /// `health()`, which is about the list.
     public var events: EventSummary?
+    /// The permit list from a URL or a file. Nil when the policy has neither.
+    public var permitFeed: FeedStatus?
 
     public init(
         version: String, startedAt: Date, policy: PolicySummary, list: ListSummary?,
         lastAttempt: Attempt?, lastSuccessAt: Date?, nextRefreshAt: Date?,
-        consecutiveFailures: Int, counters: CounterValues, events: EventSummary? = nil
+        consecutiveFailures: Int, counters: CounterValues, events: EventSummary? = nil,
+        permitFeed: FeedStatus? = nil
     ) {
+        self.permitFeed = permitFeed
         self.version = version
         self.startedAt = startedAt
         self.policy = policy
@@ -61,6 +65,37 @@ public struct ExtensionStatus: Codable, Sendable, Equatable {
         /// The number of `PermitList` entries when `PermitOnly` is on. Nil
         /// otherwise.
         public var permitListCount: Int?
+        /// The permit list URL, redacted like `listURL`. Nil when not set.
+        public var permitListURL: String?
+        /// The permit list file. Nil when not set.
+        public var permitListPath: String?
+        /// True with `PermitFailOpen`. Nil otherwise.
+        public var permitFailOpen: Bool?
+        /// False with `PermitDenyEvents` off. Nil otherwise.
+        public var permitDenyEvents: Bool?
+
+        /// True when a permit list comes from a URL or a file.
+        public var hasPermitFeed: Bool { permitListURL != nil || permitListPath != nil }
+    }
+
+    /// The state of one downloaded list besides the threat list.
+    public struct FeedStatus: Codable, Sendable, Equatable {
+        public var list: ListSummary?
+        public var lastAttempt: Attempt?
+        public var lastSuccessAt: Date?
+        public var nextRefreshAt: Date?
+        public var consecutiveFailures: Int
+
+        public init(
+            list: ListSummary?, lastAttempt: Attempt?, lastSuccessAt: Date?, nextRefreshAt: Date?,
+            consecutiveFailures: Int
+        ) {
+            self.list = list
+            self.lastAttempt = lastAttempt
+            self.lastSuccessAt = lastSuccessAt
+            self.nextRefreshAt = nextRefreshAt
+            self.consecutiveFailures = consecutiveFailures
+        }
     }
 
     public struct ListSummary: Codable, Sendable, Equatable {
@@ -126,7 +161,11 @@ extension ExtensionStatus.PolicySummary {
             configuredBy: policy.configuredByApp ? ProviderPolicy.configuredByApp : nil,
             monitorOnly: policy.monitorOnly ? true : nil,
             eventAllQueries: policy.eventURL != nil && policy.eventAllQueries ? true : nil,
-            permitListCount: policy.permitOnly ? policy.permitList.count : nil)
+            permitListCount: policy.permitOnly ? policy.permitList.count : nil,
+            permitListURL: policy.permitListURL.map(Self.redacted),
+            permitListPath: policy.permitListPath,
+            permitFailOpen: policy.permitFailOpen && policy.permitFeedPolicy != nil ? true : nil,
+            permitDenyEvents: policy.permitOnly && !policy.permitDenyEvents ? false : nil)
     }
 
     public static func redacted(_ url: URL) -> String {
@@ -170,9 +209,27 @@ extension ExtensionStatus {
         case stale = "STALE"
         /// No list is loaded. Every query passes (fail-open).
         case noList = "NO LIST"
+
+        fileprivate var severity: Int {
+            switch self {
+            case .ok: 0
+            case .noList: 1
+            case .degraded: 2
+            case .stale: 3
+            }
+        }
     }
 
     public func health(now: Date = Date()) -> Health {
+        let threat = threatHealth(now: now)
+        guard policy.hasPermitFeed else { return threat }
+        // The worse of the two lists decides, so a Mac whose permit list
+        // never arrived does not report OK.
+        let permit = permitHealth(now: now)
+        return threat.severity >= permit.severity ? threat : permit
+    }
+
+    private func threatHealth(now: Date) -> Health {
         guard let list, list.domainRules + list.v4Ranges + list.v6Ranges > 0 else { return .noList }
         let staleAfter = TimeInterval(policy.refreshSeconds * 3)
         // Right after a start, the cached list is in use and the first check
@@ -182,15 +239,40 @@ extension ExtensionStatus {
         return consecutiveFailures > 0 ? .degraded : .ok
     }
 
+    private func permitHealth(now: Date) -> Health {
+        // Not loaded is DEGRADED, not NO LIST: that word means that every
+        // query passes, and with the default `PermitFailOpen` off the
+        // opposite is true.
+        guard let feed = permitFeed, feed.list != nil else { return .degraded }
+        let staleAfter = TimeInterval(policy.refreshSeconds * 3)
+        if now.timeIntervalSince(feed.lastSuccessAt ?? startedAt) > staleAfter { return .stale }
+        return feed.consecutiveFailures > 0 ? .degraded : .ok
+    }
+
     /// One line for a Jamf extension attribute or a monitoring check.
     public func healthLine(now: Date = Date()) -> String {
         let health = health(now: now)
         var parts: [String] = []
         if let list { parts.append("\(list.domainRules) domains, \(list.v4Ranges + list.v6Ranges) ranges") }
-        if let permit = policy.permitListCount { parts.append("permit only (\(permit) names)") }
+        if let permit = policy.permitListCount {
+            if policy.hasPermitFeed {
+                if let feed = permitFeed?.list {
+                    parts.append("permit only (\(permit + feed.domainRules) names)")
+                } else {
+                    let mode = policy.permitFailOpen == true ? "nothing denied until it loads" : "denying until it loads"
+                    parts.append("permit only (permit list not loaded, \(mode))")
+                }
+            } else {
+                parts.append("permit only (\(permit) names)")
+            }
+        }
+        if policy.permitDenyEvents == false { parts.append("denials not reported") }
         if let lastSuccessAt { parts.append("list checked \(Self.stamp(lastSuccessAt))") }
         if consecutiveFailures > 0, let lastAttempt {
             parts.append("\(consecutiveFailures) failed: \(lastAttempt.detail ?? lastAttempt.result.rawValue)")
+        }
+        if let feed = permitFeed, feed.consecutiveFailures > 0, let attempt = feed.lastAttempt {
+            parts.append("permit list \(feed.consecutiveFailures) failed: \(attempt.detail ?? attempt.result.rawValue)")
         }
         parts.append("version \(version)")
         // A Mac that blocks nothing must not land in the OK smart group. A

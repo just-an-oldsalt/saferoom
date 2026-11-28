@@ -69,8 +69,10 @@ final class UDPRelay: @unchecked Sendable {
             events.add(.init(query: name, type: type, rule: rule, app: app, transport: "udp"))
             writeToClient(reply, from: endpoint)
         case .deny(let reply, let name, let type):
-            Log.denied(name: name, type: type, monitoring: false, app: app, transport: "udp")
-            events.add(.init(denied: name, type: type, app: app, transport: "udp"))
+            if filter.reportsDenials {
+                Log.denied(name: name, type: type, monitoring: false, app: app, transport: "udp")
+                events.add(.init(denied: name, type: type, app: app, transport: "udp"))
+            }
             writeToClient(reply, from: endpoint)
         case .forward:
             UpstreamPool.shared.send(packet, to: endpoint) { [self] response in
@@ -99,8 +101,10 @@ final class UDPRelay: @unchecked Sendable {
             events.add(.init(wouldBlock: name, type: type, reason: reason, app: app, transport: "udp"))
             writeToClient(packet, from: endpoint)
         case .deny(let reply, let name, let type):
-            Log.denied(name: name, type: type, monitoring: false, app: app, transport: "udp")
-            events.add(.init(denied: name, type: type, app: app, transport: "udp"))
+            if filter.reportsDenials {
+                Log.denied(name: name, type: type, monitoring: false, app: app, transport: "udp")
+                events.add(.init(denied: name, type: type, app: app, transport: "udp"))
+            }
             writeToClient(reply, from: endpoint)
         case .monitorDeny(let name, let type):
             Log.denied(name: name, type: type, monitoring: true, app: app, transport: "udp")

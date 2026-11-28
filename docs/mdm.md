@@ -63,13 +63,19 @@ To change the policy, edit the profile in Jamf. When macOS installs the updated 
 | `EventIntervalSeconds` | integer | 10 | Time between event posts. The range is 1 to 3600. |
 | `EventAllQueries` | boolean | false | Sends every answered lookup to `EventURL`, not only blocks. Needs `EventURL`. See [All lookups](#all-lookups). |
 | `MonitorOnly` | boolean | false | Blocks nothing, and reports each lookup that SafeRoom would have blocked. See [Monitor mode](#monitor-mode). |
-| `PermitOnly` | boolean | false | Answers NXDOMAIN for every name that is not on `PermitList`, `AllowList`, or the never-block set. Needs a `PermitList` with at least one usable entry. See [Permit-only mode](#permit-only-mode). |
+| `PermitOnly` | boolean | false | Answers NXDOMAIN for every name that is not on a permit list, `AllowList`, or the never-block set. Needs a `PermitList` with at least one usable entry, a `PermitListURL`, or a `PermitListPath`. See [Permit-only mode](#permit-only-mode). |
 | `PermitList` | array of strings | empty | With `PermitOnly`, the names that may resolve. The forms are the same as in the blocklist. The threat list still applies to these names. |
+| `PermitListURL` | string | none | HTTPS URL of a permit list, in the blocklist's line format. Its names add to `PermitList`. Needs `PermitOnly`. With this key, `PermitOnly` needs no inline `PermitList`. See [Permit list from a URL](#permit-list-from-a-url). |
+| `PermitListPath` | string | none | Local permit list, in the same format. The path must be inside `/Library/Application Support/SafeRoom/`, and the file rules for `ListPath` apply. Needs `PermitOnly`. If `PermitListURL` is not set, SafeRoom reads this file. If the URL fails and no permit list is loaded yet, SafeRoom also reads it. |
+| `PermitListSHA256URL` | string | none | URL of a file with the permit list's SHA-256 hash, as `ListSHA256URL` does for the blocklist. |
+| `PermitListAuth` | dictionary | none | How to authenticate to `PermitListURL`. Same form as `Auth`, with its own token or certificate. |
+| `PermitFailOpen` | boolean | false | While a permit list URL or file is set and no permit list has loaded, SafeRoom denies nothing. With the default `false`, SafeRoom denies every name that is not always allowed until the first list loads. |
+| `PermitDenyEvents` | boolean | true | With `false`, a name that SafeRoom denies sends no event and writes no log line. The count in `SafeRoom --status` still rises. Monitor mode always reports. See [Quiet denials](#quiet-denials). |
 | `EventServerPins` | array of strings | none | Pins for the `EventURL` server's key. If set, SafeRoom accepts the server only if its key matches a pin. See [Server pins](#server-pins). |
 
 `ListURL`, `ListSHA256URL`, and `EventURL` must use HTTPS. Plain HTTP works only for `localhost` and `127.0.0.1`, for tests.
 
-SafeRoom never blocks the host of `ListURL`, so a feed that lists its own server cannot stop the fix from arriving. SafeRoom also never blocks the host of `EventURL`, so a feed cannot stop the events. This applies to that exact name only. If the list is on a shared host, the names under it stay blockable.
+SafeRoom never blocks the host of `ListURL`, so a feed that lists its own server cannot stop the fix from arriving. SafeRoom also never blocks the host of `EventURL`, so a feed cannot stop the events. With `PermitOnly`, the same applies to the hosts of `PermitListURL` and `PermitListSHA256URL`. This applies to that exact name only. If the list is on a shared host, the names under it stay blockable.
 
 ## Auth
 
@@ -88,7 +94,7 @@ SafeRoom also sends the token with the hash file download if the hash file is on
 
 ## Block events
 
-If `EventURL` is set, SafeRoom sends each blocked query and each blocked answer to that URL. The event has the same data as the line in the `block` log category. With `MonitorOnly`, it sends the lookups that it would have blocked. With `PermitOnly`, it sends each name that is not on the permit list. With `EventAllQueries`, it also sends every other answered lookup.
+If `EventURL` is set, SafeRoom sends each blocked query and each blocked answer to that URL. The event has the same data as the line in the `block` log category. With `MonitorOnly`, it sends the lookups that it would have blocked. With `PermitOnly`, it sends each name that is not on the permit list, unless `PermitDenyEvents` is `false`. With `EventAllQueries`, it also sends every other answered lookup.
 
 SafeRoom collects the events in memory and sends them in batches, at most 500 in one request. A threat-list match (`blocked` or `wouldBlock`) does not wait. SafeRoom sends it within a quarter of a second, and it goes first in the request. Other events (`denied`, `wouldDeny`, and `allowed`) wait for the next post, every `EventIntervalSeconds`. If 500 events are waiting before the interval ends, SafeRoom sends them at once. The request is a `POST` with `Content-Type: application/json`. If `EventAuth` has the type `bearer`, the request carries `Authorization: Bearer <Token>`. The `clientCertificate` type also works, with the same keys as in `Auth`.
 
@@ -147,14 +153,14 @@ With `MonitorOnly` set to `true`, SafeRoom blocks nothing. It checks each answer
 
 With `PermitOnly` set to `true`, SafeRoom answers NXDOMAIN for every name that is not permitted. The threat list stays in force. SafeRoom checks each query name in this order:
 
-1. If the name is on `AllowList`, the never-block set, or is the host of `ListURL`, `ListSHA256URL`, or `EventURL`, SafeRoom lets it through. The threat list does not apply to it.
+1. If the name is on `AllowList`, the never-block set, or is the host of `ListURL`, `ListSHA256URL`, `EventURL`, `PermitListURL`, or `PermitListSHA256URL`, SafeRoom lets it through. The threat list does not apply to it.
 2. If the name is on the threat list, SafeRoom blocks it, and sends a `blocked` event at once. This also applies to a name on `PermitList`.
-3. If the name is on `PermitList`, SafeRoom lets it through.
+3. If the name is on `PermitList`, or on the permit list from a file or URL, SafeRoom lets it through.
 4. If not, SafeRoom answers NXDOMAIN, sends a `denied` event, and writes a `denied query` line in the `block` log category.
 
-Only the query name must be on `PermitList`. SafeRoom checks the CNAME targets and addresses in the answer against the threat list, but not against `PermitList`. Most sites answer through a CDN name, for example `www.example.com` as an alias of `example.com.cdn.example.net`, and a check of the alias would break them.
+Only the query name must be permitted. SafeRoom checks the CNAME targets and addresses in the answer against the threat list, but not against the permit lists. Most sites answer through a CDN name, for example `www.example.com` as an alias of `example.com.cdn.example.net`, and a check of the alias would break them.
 
-Use `AllowList` for a name that the threat list matches by mistake. Use `PermitList` for every other name that the Macs need. If `PermitOnly` is `true` and `PermitList` has no usable entry, SafeRoom ignores `PermitOnly` and logs the reason, because a profile mistake must not cut every Mac off.
+Use `AllowList` for a name that the threat list matches by mistake. Use a permit list for every other name that the Macs need: `PermitList`, `PermitListPath`, or `PermitListURL`. If `PermitOnly` is `true` with no usable `PermitList` entry, no `PermitListURL`, and no `PermitListPath`, SafeRoom ignores `PermitOnly` and logs the reason, because a profile mistake must not cut every Mac off.
 
 Permit-only mode works with no threat list loaded. In that case, `SafeRoom --jamf` reports `NO LIST`, and the window says that only names on the permit list resolve.
 
@@ -165,7 +171,57 @@ Names that a permit list often misses:
 - Certificate revocation servers of other certificate authorities, for example `ocsp.digicert.com`. macOS continues if they fail, but each check waits for the timeout.
 - Printers, conferencing services, and the identity provider if it is not Okta.
 
-To build the list, start in monitor mode. With `MonitorOnly` and `PermitOnly` both `true`, SafeRoom blocks nothing. It sends a `wouldDeny` event for each name that is not permitted, and a `wouldBlock` event for each threat-list match. Collect the `wouldDeny` names for a week, add the ones you need to `PermitList`, then set `MonitorOnly` to `false`.
+To build the list, start in monitor mode. With `MonitorOnly` and `PermitOnly` both `true`, SafeRoom blocks nothing. It sends a `wouldDeny` event for each name that is not permitted, and a `wouldBlock` event for each threat-list match. Collect the `wouldDeny` names for a week, add the ones you need to a permit list, then set `MonitorOnly` to `false`.
+
+### Permit list from a local file
+
+`PermitListPath` reads the permit list from a file on the Mac. No server is needed. A script or an MDM policy writes the file, and only root can change it. This example installs a list and loads it at once:
+
+```sh
+sudo install -d -o root -g wheel -m 755 "/Library/Application Support/SafeRoom"
+sudo install -o root -g wheel -m 644 permit.txt "/Library/Application Support/SafeRoom/permit.txt"
+sudo /Applications/SafeRoom.app/Contents/MacOS/SafeRoom --refresh
+```
+
+```xml
+<key>PermitOnly</key>
+<true/>
+<key>PermitListPath</key>
+<string>/Library/Application Support/SafeRoom/permit.txt</string>
+```
+
+SafeRoom reads the file again every `RefreshSeconds`, so a change takes effect within that time. The minimum is 300 seconds. `SafeRoom --refresh` reads it sooner, at most once every 5 minutes. If the file is missing, writable by others, or has no usable name, SafeRoom keeps the last good list and reports the reason under `permitFeed`.
+
+The file uses the same format and limits as a list from a URL, in the next section.
+
+### Permit list from a URL
+
+`PermitListURL` loads the permit list from a server, so that automation can publish it and every Mac follows it. SafeRoom downloads it with the same rules as the blocklist: the refresh interval, `PermitListSHA256URL`, and `MaxListMegabytes` apply. `RefreshSeconds` and `MaxChangePercent` apply to both lists. The permit list has its own token (`PermitListAuth`), its own cache, and its own validators, so a problem with one list never changes the other.
+
+The file uses the blocklist's line format ([list-format.md](list-format.md)). `work.com` permits the name and every name under it. `=work.com` permits that exact name only. `*.cdn.example` permits the names under it. Comments and hosts-file lines work as in the blocklist. These differences apply:
+
+- SafeRoom ignores address ranges. They are not names.
+- SafeRoom ignores a rule on a single label, such as `*.com`, because it would permit a whole top-level domain. The log shows the count.
+- The list can hold at most 200,000 names. SafeRoom keeps the names as strings in memory.
+- SafeRoom rejects a list with no usable name, even on the first download, because it would deny every lookup. It keeps the current list and reports the reason in `SafeRoom --status`.
+
+The names of the permit list join `PermitList`. The threat list still applies to all of them. The hosts of `PermitListURL` and `PermitListSHA256URL` always resolve, so a Mac that has no permit list can still download one.
+
+Until the first permit list loads, SafeRoom denies every name that is not on `AllowList`, in the never-block set, or a list host. A cached copy of the last good list loads at start, so a Mac that restarts offline keeps its list. Set `PermitFailOpen` to `true` to deny nothing until the first list loads. The setting has no effect after a list has loaded, and a failed refresh never opens it.
+
+The first-load rules above apply to a local file too. A Mac that has no permit list shows `DEGRADED` in the Jamf attribute and "permit list not loaded" in the health line. `STALE` starts after three refresh intervals with no successful permit list check. `SafeRoom --status` shows the list under `permitFeed`.
+
+The permit list keeps names as exact strings, not as 64-bit hashes. A hash collision in the threat list can only block a name. In a permit list, a collision would permit one, and a chosen collision with a 64-bit hash is within reach of an attacker who can register a domain.
+
+### Quiet denials
+
+Each denied name sends a `denied` event and writes a `denied query` log line. A Mac that is in use denies many harmless names, and the events can flood a SIEM. With `PermitDenyEvents` set to `false`, SafeRoom still answers NXDOMAIN and still counts the denial in `counters.notPermitted`, but it sends no event and writes no log line. Threat-list blocks keep their events, so the hard blocks stay visible. The health line shows "denials not reported".
+
+Monitor mode is not affected. With `MonitorOnly` and `PermitOnly` both `true`, SafeRoom reports each `wouldDeny` whatever `PermitDenyEvents` says, because that is how you build the list. A common order is:
+
+1. Set `MonitorOnly`, `PermitOnly`, and `PermitListURL`. The URL file can hold one name. Collect the `wouldDeny` events.
+2. Add the names that the group needs to the file. The Macs pick up each change within `RefreshSeconds`.
+3. Set `MonitorOnly` to `false` and `PermitDenyEvents` to `false`. Threat-list blocks still reach the SIEM.
 
 The window shows "Permit only" in the policy section, and the count of denied lookups replaces the IP ranges count. `SafeRoom --jamf` adds "permit only (N names)" to its line. `SafeRoom --status` shows `policy.permitListCount` and `counters.notPermitted`.
 
@@ -253,8 +309,8 @@ To report SafeRoom health in Jamf inventory, add the rendered copy of [`mdm/jamf
 |---|---|
 | `OK` | A list is loaded, and the last check succeeded. With `PermitOnly`, the line also says "permit only (N names)". |
 | `MONITOR` | As `OK`, but `MonitorOnly` is on: nothing is blocked. If the list also has a problem, the line starts with that state and then says "MONITOR ONLY". |
-| `DEGRADED` | Recent checks failed. The list in use is not stale yet. With a hash file, a short `DEGRADED` period after a new list is published is normal. See [How SafeRoom updates the list](#how-saferoom-updates-the-list). |
-| `STALE` | No check succeeded for three refresh intervals. |
+| `DEGRADED` | Recent checks failed. The list in use is not stale yet. Also: a permit list URL or file is set and no permit list has loaded. With a hash file, a short `DEGRADED` period after a new list is published is normal. See [How SafeRoom updates the list](#how-saferoom-updates-the-list). |
+| `STALE` | No check succeeded for three refresh intervals, for the threat list or the permit list. |
 | `NO LIST` | No list is loaded. Every query passes. With `PermitOnly`, only permitted names resolve. |
 | `NOT RUNNING` | The extension or the proxy does not answer. |
 | `TAMPERED` | The app at `/Applications/SafeRoom.app` is not signed by the SafeRoom developer. Its output is not trusted. |
