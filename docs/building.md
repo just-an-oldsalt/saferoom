@@ -40,15 +40,17 @@ The release scripts find your certificates in the keychain by team ID, so no nam
 To test a policy without MDM, pass it to a development build. The keys are in [mdm.md](mdm.md). This command turns on permit-only mode in monitor mode, with a local permit list:
 
 ```sh
-open /Applications/SafeRoom.app --args -TestPolicy '{
-    ListURL = "https://cookbook.oldsalt.zone/list.txt";
-    MonitorOnly = <*BY>;
-    PermitOnly = <*BY>;
-    PermitListPath = "/Library/Application Support/SafeRoom/permit.txt";
-}'
+open /Applications/SafeRoom.app --args -TestPolicy '<dict>
+    <key>ListURL</key><string>https://cookbook.oldsalt.zone/list.txt</string>
+    <key>MonitorOnly</key><true/>
+    <key>PermitOnly</key><true/>
+    <key>PermitListPath</key><string>/Library/Application Support/SafeRoom/permit.txt</string>
+</dict>'
 ```
 
-Write booleans as `<*BY>` and `<*BN>`. A plain `true` is read as a string, and SafeRoom ignores it. Quit the app window first, because a running app does not read new arguments.
+Use the XML form when the policy holds a boolean. In the older `{ Key = value; }` form, `true` is read as a string, and SafeRoom ignores it. Quit the app window first, because a running app does not read new arguments.
+
+To serve a list from the same Mac, run `tools/list-server.py`, and use an `http://127.0.0.1` URL.
 
 A proxy configuration written by an earlier development build has no `ConfiguredBy` key, so the window shows that Mac as managed. To fix it, click Remove in a development build's window, or delete SafeRoom in System Settings > Network > Filters & Proxies. A fleet build then shows the first run. The dev controls now add `ConfiguredBy = app` unless the test policy sets the key.
 
